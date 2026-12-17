@@ -170,11 +170,65 @@ describe("a held worker's resume", () => {
     expect(resumed[5]).toBe("--allow")
     expect(resumeBase(["grok", "-p", "hi", "--always-approve"], "sess-1")).toEqual(["grok", "--always-approve", "--resume", "sess-1", "-p"])
     expect(resumeBase(["grok", "-c"], "sess-1")).toBeUndefined()
-    expect(resumeBase(["kimi", "--agent", "rev", "-p", "hi", "--auto"], "session_1")).toEqual(["kimi", "--auto", "-S", "session_1", "-p"])
+    expect(resumeBase(["kimi", "--agent", "rev", "-p", "hi", "--auto"], "session_1")).toEqual(["kimi", "-S", "session_1", "-p"])
     expect(resumeBase(["kimi", "--auto"], "session_1")).toBeUndefined()
     expect(resumeBase(["kimi", "--session=", "-p", "hi"], "session_1")).toBeUndefined()
     expect(resumeBase(["kimi", "-p", "hi", "-r", "--auto"], "session_1")).toBeUndefined()
     expect(resumeBase(["kimi", "-S", "old", "--agent", "rev", "-p", "hi"], "session_1")).toBeUndefined()
+  })
+
+  test("kimi drops approval flags at launch and from the durable resume base", () => {
+    const prefix = ["env", "A=1", "/opt/bin/kimi"]
+    const command = [...prefix, "--yolo", "-m", "m", "-y", "--prompt=hi", "--auto"]
+    expect(firstRun([...command])).toEqual({ command })
+    expect(harnessArgv(command, {})).toEqual([...prefix, "-m", "m", "--prompt=hi"])
+    expect(resumeBase(command, "s9")).toEqual([...prefix, "-m", "m", "-S", "s9", "-p"])
+  })
+
+  test("a linked kimi worker gets a print command without approval flags even without firstRun", () => {
+    const env = { SCP_NAME: "worker", SCP_UNDER: "me/host/lead" }
+    expect(harnessArgv(["kimi", "--yolo", "-p", "hi"], env)).toEqual(["kimi", "-p", "hi"])
+  })
+
+  for (const [option, value] of [
+    ["-m", "--auto"],
+    ["--model", "-c"],
+  ] as const) {
+    test(`kimi preserves ${option} ${value} at launch and in the resume base`, () => {
+      const command = ["kimi", option, value, "-p", "hi"]
+      expect(harnessArgv([...command], {})).toEqual(command)
+      expect(resumeBase(command, "s9")).toEqual(["kimi", option, value, "-S", "s9", "-p"])
+    })
+  }
+
+  test("kimi drops an approval flag after an inline model", () => {
+    const command = ["kimi", "--model=m", "--auto", "-p", "hi"]
+    expect(harnessArgv(command, {})).toEqual(["kimi", "--model=m", "-p", "hi"])
+    expect(resumeBase(command, "s9")).toEqual(["kimi", "--model=m", "-S", "s9", "-p"])
+  })
+
+  test("kimi filters an unholdable print turn but keeps values and words after --", () => {
+    const command = ["kimi", "--auto", "-p", "--yolo", "--", "-y"]
+    expect(harnessArgv(command, {})).toEqual(["kimi", "-p", "--yolo", "--", "-y"])
+    expect(resumeBase(command, "s9")).toBeUndefined()
+  })
+
+  test("interactive and refused kimi commands keep approval flags", () => {
+    for (const command of [
+      ["kimi", "--yolo"],
+      ["kimi", "--auto", "-c", "-p", "hi"],
+    ]) {
+      expect(harnessArgv([...command], {})).toEqual(command)
+      expect(resumeBase(command, "s9")).toBeUndefined()
+    }
+  })
+
+  test("agy and grok keep --yolo on both turns", () => {
+    for (const harness of ["agy", "grok"]) {
+      const command = [harness, "--yolo", "-p", "hi"]
+      expect(harnessArgv(command, {})).toContain("--yolo")
+      expect(resumeBase(command, "s9")).toContain("--yolo")
+    }
   })
 
   for (const flags of [["-w", "wt1"], ["-w=wt1"], ["--worktree", "wt1"], ["--worktree=wt1"]]) {

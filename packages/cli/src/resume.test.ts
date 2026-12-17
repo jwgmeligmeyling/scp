@@ -32,6 +32,46 @@ test("swarm agy: the name, the pass-through arguments, the first turn as given a
   expect(resumeLaunch("agy", [], {}).first).toBeUndefined()
 })
 
+for (const flag of ["-y", "--yolo", "--auto"]) {
+  test(`swarm kimi omits ${flag} on opening and resumed print turns`, async () => {
+    const { resumeLaunch, turnArgv } = await import("./resume")
+    const launch = resumeLaunch("kimi", ["--", flag, "-m", "m", "-p", "hi"], {})
+    expect(launch.first).toEqual(["-m", "m", "-p", "hi"])
+    expect(launch.base).toEqual(["-m", "m"])
+    expect(turnArgv(launch, "next", "s9")).toEqual(["-m", "m", "-S", "s9", "-p", "next"])
+  })
+}
+
+for (const [option, value] of [
+  ["-m", "--auto"],
+  ["--model", "-c"],
+  ["--output-format", "-y"],
+  ["--skills-dir", "--yolo"],
+  ["--add-dir", "--auto"],
+] as const) {
+  test(`swarm kimi preserves ${option} ${value} on every turn`, async () => {
+    const { resumeLaunch, turnArgv } = await import("./resume")
+    const launch = resumeLaunch("kimi", [option, value, "-p", "hi"], {})
+    expect(launch.first).toEqual([option, value, "-p", "hi"])
+    expect(launch.base).toEqual([option, value])
+    expect(turnArgv(launch, "next", "s9")).toEqual([option, value, "-S", "s9", "-p", "next"])
+  })
+}
+
+test("swarm kimi drops an approval flag after an inline model", async () => {
+  const { resumeLaunch } = await import("./resume")
+  const launch = resumeLaunch("kimi", ["--model=m", "--auto", "-p", "hi"], {})
+  expect(launch.first).toEqual(["--model=m", "-p", "hi"])
+  expect(launch.base).toEqual(["--model=m"])
+})
+
+test("swarm kimi keeps approval words as values and after --", async () => {
+  const { resumeLaunch, turnArgv } = await import("./resume")
+  const launch = resumeLaunch("kimi", ["--agent", "--auto", "-p", "--yolo", "-y", "--", "--auto"], {})
+  expect(launch.first).toEqual(["--agent", "--auto", "-p", "--yolo", "--", "--auto"])
+  expect(turnArgv(launch, "next", "s9")).toEqual(["-S", "s9", "-p", "next", "--", "--auto"])
+})
+
 test("swarm kimi: a new session takes its agent on the turn that opens it, and a resume names the session alone", async () => {
   const { resumeLaunch, turnArgv } = await import("./resume")
   const launch = resumeLaunch("kimi", ["--name", "k", "--", "-m", "m", "--agent", "rev", "--agent-file=a.md", "-p", "hi"], {})
@@ -46,7 +86,7 @@ test("swarm kimi: a new session takes its agent on the turn that opens it, and a
     const given = resumeLaunch("kimi", [flag, "s9", "--auto"], {})
     expect(given.id).toBe("s9")
     expect(given.first).toBeUndefined()
-    expect(turnArgv(given, "msg")).toEqual(["--auto", "-S", "s9", "-p", "msg"])
+    expect(turnArgv(given, "msg")).toEqual(["-S", "s9", "-p", "msg"])
   }
   expect(resumeLaunch("kimi", ["-S", "a", "--session", "b"], {}).id).toBe("b")
   expect(resumeLaunch("kimi", ["--resume=b", "-S", "a", "-S", "c"], {}).id).toBe("c")

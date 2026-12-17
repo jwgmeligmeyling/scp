@@ -23,9 +23,13 @@ export type ResumeHarness = "agy" | "grok" | "kimi"
 
 /**
  * a harness's flags: `ids` in pairs of aliases, `opens` the valued ones only a turn that opens the conversation takes, `resume` the one that
- * resumes it by id
+ * resumes it by id, `dropped` the ones its prompt mode refuses and every turn leaves out,
+ * `values` its other flags whose next word is their value, whatever it looks like
  */
-const SPECS: Record<ResumeHarness, { bin: string; refused: string[]; prompt: string[]; ids: string[]; opens: string[]; resume: string }> = {
+const SPECS: Record<
+  ResumeHarness,
+  { bin: string; refused: string[]; prompt: string[]; ids: string[]; opens: string[]; resume: string; dropped: string[]; values: string[] }
+> = {
   agy: {
     bin: "SCP_AGY_BIN",
     refused: ["-i", "--prompt-interactive", "-c", "--continue", "--input-format", "--remote-control"],
@@ -33,6 +37,8 @@ const SPECS: Record<ResumeHarness, { bin: string; refused: string[]; prompt: str
     ids: ["--conversation"],
     opens: [],
     resume: "--conversation",
+    dropped: [],
+    values: [],
   },
   grok: {
     bin: "SCP_GROK_BIN",
@@ -41,6 +47,8 @@ const SPECS: Record<ResumeHarness, { bin: string; refused: string[]; prompt: str
     ids: ["-s", "--session-id", "-r", "--resume"],
     opens: [],
     resume: "--resume",
+    dropped: [],
+    values: [],
   },
   kimi: {
     bin: "SCP_KIMI_BIN",
@@ -49,6 +57,8 @@ const SPECS: Record<ResumeHarness, { bin: string; refused: string[]; prompt: str
     ids: ["-S", "--session", "-r", "--resume"],
     opens: ["--agent", "--agent-file", "--environment", "--environment-cwd", "-w", "--worktree"],
     resume: "-S",
+    dropped: ["-y", "--yolo", "--auto"],
+    values: ["-m", "--model", "--output-format", "--skills-dir", "--add-dir"],
   },
 }
 
@@ -81,6 +91,7 @@ export const KIMI_HELP = `${CLI_NAME} kimi [--name N | --as N] [--root] [--under
   --agent, --agent-file, --environment, --environment-cwd and -w/--worktree. ${CLI_NAME} kimi refuses them with
   a session id. It also refuses -c, --continue and -C because they continue the directory's latest session.
   Use -S <id> to choose the session to resume. Each of -S, --session, -r and --resume requires an id.
+  Print mode refuses -y, --yolo and --auto and runs without asking, so every turn leaves them out.
   Bare -S opens Kimi's picker only in an interactive session. Print mode refuses it. Run plain kimi
   for an interactive session. Its hooks deliver messages at each prompt, but nothing local can start a turn.
   ${CLI_NAME} kimi refuses to start without the hooks that report the session. ${CLI_NAME} setup --write installs them.
@@ -94,7 +105,7 @@ export interface ResumeLaunch {
   name?: string
   root?: true
   under?: string
-  /** the first turn's arguments when they hold a prompt: the user's as given */
+  /** the first turn's arguments when they hold a prompt: the user's as given, less the harness's dropped flags */
   first?: string[]
   /** the user's arguments without prompt and conversation flags, which every other turn starts from */
   base: string[]
@@ -145,6 +156,7 @@ export function resumeLaunch(harness: ResumeHarness, args: string[], env: Env, u
     )
   }
   if (harness === "agy" && rest[0] === "remote-control") throw refusal("remote-control")
+  const kept: string[] = []
   const base: string[] = []
   const ids = new Map<string, string>()
   const opens: string[] = []
@@ -153,15 +165,23 @@ export function resumeLaunch(harness: ResumeHarness, args: string[], env: Env, u
     const arg = rest[j]!
     if (arg === "--") {
       base.push(...rest.slice(j))
+      kept.push(...rest.slice(j))
       break
     }
+    if (spec.dropped.includes(arg)) continue
+    kept.push(arg)
     const refused = spec.refused.find((flag) => arg === flag || arg.startsWith(`${flag}=`))
     if (refused) throw refusal(refused)
     const valued = [...spec.prompt, ...spec.ids, ...spec.opens].find((flag) => arg === flag || arg.startsWith(`${flag}=`))
     if (!valued) {
       base.push(arg)
+      if (spec.values.includes(arg) && j + 1 < rest.length) {
+        kept.push(rest[++j]!)
+        base.push(rest[j]!)
+      }
       continue
     }
+    if (arg === valued && j + 1 < rest.length) kept.push(rest[j + 1]!)
     const value = arg === valued ? rest[++j] : arg.slice(valued.length + 1)
     if (harness === "kimi" && spec.ids.includes(valued) && (!value || value.startsWith("-")))
       throw new RelayUsage(`${CLI_NAME} kimi: ${valued} needs the session id`)
@@ -187,7 +207,7 @@ export function resumeLaunch(harness: ResumeHarness, args: string[], env: Env, u
     return {
       harness,
       ...named,
-      ...(prompt ? { first: rest } : {}),
+      ...(prompt ? { first: kept } : {}),
       base,
       opening: id === undefined ? opens : [spec.resume, id],
       ...(id !== undefined ? { id } : {}),

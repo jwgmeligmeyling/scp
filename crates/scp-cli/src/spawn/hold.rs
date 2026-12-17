@@ -61,6 +61,10 @@ struct ResumeSpec {
     ids: &'static [&'static str],
     /// the valued flags only a turn that opens the conversation takes
     opens: &'static [&'static str],
+    /// the flags its prompt mode refuses, which every turn leaves out
+    dropped: &'static [&'static str],
+    /// its other flags whose next word is their value, whatever it looks like
+    values: &'static [&'static str],
 }
 
 const AGY: ResumeSpec = ResumeSpec {
@@ -75,6 +79,8 @@ const AGY: ResumeSpec = ResumeSpec {
     prompt: &["-p", "--print", "--prompt"],
     ids: &["--conversation"],
     opens: &[],
+    dropped: &[],
+    values: &[],
 };
 
 const GROK: ResumeSpec = ResumeSpec {
@@ -82,6 +88,8 @@ const GROK: ResumeSpec = ResumeSpec {
     prompt: &["-p", "--single", "--prompt-file", "--prompt-json"],
     ids: &["-s", "--session-id", "-r", "--resume"],
     opens: &[],
+    dropped: &[],
+    values: &[],
 };
 
 const KIMI: ResumeSpec = ResumeSpec {
@@ -96,12 +104,20 @@ const KIMI: ResumeSpec = ResumeSpec {
         "-w",
         "--worktree",
     ],
+    dropped: &["-y", "--yolo", "--auto"],
+    values: &[
+        "-m",
+        "--model",
+        "--output-format",
+        "--skills-dir",
+        "--add-dir",
+    ],
 };
 
 /// a headless agy, grok or kimi command as its launcher reads its arguments
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResumeWords {
-    /// the first turn's arguments when they hold a prompt
+    /// the first turn's arguments when they hold a prompt, less the dropped flags
     pub first: Option<Vec<String>>,
     /// the arguments without prompt and conversation flags
     pub base: Vec<String>,
@@ -142,6 +158,18 @@ pub(super) fn kimi_worktree(command: &[String]) -> bool {
             .is_some_and(|words| words.worktree)
 }
 
+/// a kimi command with a prompt, without the flags its prompt mode refuses; any other command as given
+pub(super) fn kimi_print(command: &[String]) -> Vec<String> {
+    if resumable(command) != Some("kimi") {
+        return command.to_vec();
+    }
+    let at = program_at(command);
+    match parsed_launch("kimi", &command[at + 1..], random_uuid).and_then(|words| words.first) {
+        Some(first) => [&command[..at + 1], &first[..]].concat(),
+        None => command.to_vec(),
+    }
+}
+
 fn parsed_launch(
     harness: &str,
     rest: &[String],
@@ -156,6 +184,7 @@ fn parsed_launch(
         return None;
     }
     let mut base = Vec::new();
+    let mut kept = Vec::new();
     let mut ids: Vec<(&str, String)> = Vec::new();
     let mut prompt = false;
     let mut opened = false;
@@ -165,8 +194,14 @@ fn parsed_launch(
         let arg = &rest[j];
         if arg == "--" {
             base.extend_from_slice(&rest[j..]);
+            kept.extend_from_slice(&rest[j..]);
             break;
         }
+        if spec.dropped.contains(&arg.as_str()) {
+            j += 1;
+            continue;
+        }
+        kept.push(arg.clone());
         if spec.refused.iter().any(|flag| given(arg, flag)) {
             return None;
         }
@@ -174,11 +209,20 @@ fn parsed_launch(
         let Some(valued) = flags.copied().find(|flag| given(arg, flag)) else {
             base.push(arg.clone());
             j += 1;
+            if spec.values.contains(&arg.as_str())
+                && let Some(value) = rest.get(j)
+            {
+                kept.push(value.clone());
+                base.push(value.clone());
+                j += 1;
+            }
             continue;
         };
         let value = if arg == valued {
             j += 1;
-            rest.get(j)?.clone()
+            let value = rest.get(j)?.clone();
+            kept.push(value.clone());
+            value
         } else {
             arg[valued.len() + 1..].to_owned()
         };
@@ -204,7 +248,7 @@ fn parsed_launch(
             given.map(|(_, value)| value.clone())
         });
         return (id.is_none() || !opened).then(|| ResumeWords {
-            first: prompt.then(|| rest.to_vec()),
+            first: prompt.then_some(kept),
             base,
             id,
             worktree,

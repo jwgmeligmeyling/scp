@@ -46,6 +46,7 @@ import {
   holdEndpoint,
   holdLoop,
   idleSeconds,
+  kimiPrint,
   kimiWorktree,
   refProblem,
   type Resumable,
@@ -452,7 +453,10 @@ export async function harnessStdin(waitMs?: number): Promise<"inherit" | "ignore
   })
 }
 
-/** Add grant forwarding and messaging permissions while preserving wrappers and explicit harness permissions. */
+/**
+ * Add grant forwarding and messaging permissions while preserving wrappers and explicit harness permissions. Kimi's print mode runs
+ * without the approval flags it refuses.
+ */
 export function harnessArgv(
   command: string[],
   env: Env,
@@ -471,6 +475,7 @@ export function harnessArgv(
     const end = args.indexOf("--")
     return end < 0 ? [...command, ...preset.allow] : [...command.slice(0, at + 1 + end), ...preset.allow, ...command.slice(at + 1 + end)]
   }
+  if (name === "kimi") return kimiPrint(command)
   if (name === "muse") {
     if (museModes(args).length) return command
     const mode = at + 1 + museModeAt(args)
