@@ -7,6 +7,7 @@ swarm kimi [--name N | --as N] [--root] [--under ADDR] [--] [kimi args...]
   --agent, --agent-file, --environment, --environment-cwd and -w/--worktree. swarm kimi refuses them with
   a session id. It also refuses -c, --continue and -C because they continue the directory's latest session.
   Use -S <id> to choose the session to resume. Each of -S, --session, -r and --resume requires an id.
+  Print mode refuses -y, --yolo and --auto and runs without asking, so every turn leaves them out.
   Bare -S opens Kimi's picker only in an interactive session. Print mode refuses it. Run plain kimi
   for an interactive session. Its hooks deliver messages at each prompt, but nothing local can start a turn.
   swarm kimi refuses to start without the hooks that report the session. swarm setup --write installs them.

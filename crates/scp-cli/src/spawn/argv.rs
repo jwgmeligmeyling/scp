@@ -729,6 +729,7 @@ pub struct Context<'a> {
 }
 
 /// Add grant forwarding and messaging permissions while preserving wrappers and explicit harness permissions.
+/// Kimi's print mode runs without the approval flags it refuses.
 pub fn harness_argv(command: &[String], env: &Env, context: &Context) -> Vec<String> {
     let at = program_at(command);
     let Some(program) = command.get(at) else {
@@ -748,6 +749,9 @@ pub fn harness_argv(command: &[String], env: &Env, context: &Context) -> Vec<Str
         out.extend((preset.allow)());
         out.extend_from_slice(&command[split..]);
         return out;
+    }
+    if name == "kimi" {
+        return super::hold::kimi_print(command);
     }
     if name == "muse" {
         if !muse_modes(args).is_empty() {

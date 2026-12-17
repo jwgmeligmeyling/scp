@@ -47,6 +47,10 @@ struct Spec {
     opens: &'static [&'static str],
     /// the flag that resumes the conversation by id
     resume: &'static str,
+    /// the flags its prompt mode refuses, which every turn leaves out
+    dropped: &'static [&'static str],
+    /// its other flags whose next word is their value, whatever it looks like
+    values: &'static [&'static str],
 }
 
 const AGY: Spec = Spec {
@@ -63,6 +67,8 @@ const AGY: Spec = Spec {
     ids: &["--conversation"],
     opens: &[],
     resume: "--conversation",
+    dropped: &[],
+    values: &[],
 };
 
 const GROK: Spec = Spec {
@@ -72,6 +78,8 @@ const GROK: Spec = Spec {
     ids: &["-s", "--session-id", "-r", "--resume"],
     opens: &[],
     resume: "--resume",
+    dropped: &[],
+    values: &[],
 };
 
 const KIMI: Spec = Spec {
@@ -88,6 +96,14 @@ const KIMI: Spec = Spec {
         "--worktree",
     ],
     resume: "-S",
+    dropped: &["-y", "--yolo", "--auto"],
+    values: &[
+        "-m",
+        "--model",
+        "--output-format",
+        "--skills-dir",
+        "--add-dir",
+    ],
 };
 
 impl Harness {
@@ -115,7 +131,7 @@ pub struct ResumeLaunch {
     pub name: Option<String>,
     pub root: bool,
     pub under: Option<String>,
-    /// the first turn's arguments when they hold a prompt: the user's as given
+    /// the first turn's arguments when they hold a prompt: the user's as given, less the harness's dropped flags
     pub first: Option<Vec<String>>,
     /// the user's arguments without prompt and conversation flags, which every other turn starts from
     pub base: Vec<String>,
@@ -216,6 +232,7 @@ pub fn resume_launch(harness: Harness, args: &[String], env: &Env) -> Result<Res
     }
     let spec = harness.spec();
     let mut base: Vec<String> = Vec::new();
+    let mut kept: Vec<String> = Vec::new();
     let mut ids: Vec<(&str, String)> = Vec::new();
     let mut opens: Vec<String> = Vec::new();
     let mut prompt = false;
@@ -223,8 +240,14 @@ pub fn resume_launch(harness: Harness, args: &[String], env: &Env) -> Result<Res
     while let Some(arg) = rest.get(j) {
         if arg == "--" {
             base.extend_from_slice(&rest[j..]);
+            kept.extend_from_slice(&rest[j..]);
             break;
         }
+        if spec.dropped.contains(&arg.as_str()) {
+            j += 1;
+            continue;
+        }
+        kept.push(arg.clone());
         if let Some(flag) = given(arg, spec.refused) {
             return Err(refusal(word, flag));
         }
@@ -232,10 +255,18 @@ pub fn resume_launch(harness: Harness, args: &[String], env: &Env) -> Result<Res
         let Some(valued) = given(arg, flags) else {
             base.push(arg.clone());
             j += 1;
+            if spec.values.contains(&arg.as_str())
+                && let Some(value) = rest.get(j)
+            {
+                kept.push(value.clone());
+                base.push(value.clone());
+                j += 1;
+            }
             continue;
         };
         let value = if arg == valued {
             j += 1;
+            kept.extend(rest.get(j).cloned());
             rest.get(j).cloned()
         } else {
             Some(arg[valued.len() + 1..].to_owned())
@@ -290,7 +321,7 @@ pub fn resume_launch(harness: Harness, args: &[String], env: &Env) -> Result<Res
                 "{CLI_NAME} {word}: {flag} does not go with a session to resume: it keeps the agent, environment and worktree it started with"
             )));
         }
-        parsed.first = prompt.then(|| rest.to_vec());
+        parsed.first = prompt.then_some(kept);
         parsed.opening = match &id {
             Some(id) => vec![spec.resume.to_owned(), id.clone()],
             None => opens,
@@ -749,6 +780,45 @@ mod tests {
     }
 
     #[test]
+    fn kimi_omits_approval_flags_on_every_print_turn_but_keeps_values_and_tail() {
+        for flag in ["-y", "--yolo", "--auto"] {
+            let args = w(&["--", flag, "-p", "--yolo", "--", "--auto"]);
+            let parsed = resume_launch(Harness::Kimi, &args, &Env::new()).unwrap();
+            assert_eq!(parsed.first, Some(w(&["-p", "--yolo", "--", "--auto"])));
+            assert_eq!(parsed.base, w(&["--", "--auto"]));
+            assert_eq!(
+                turn_argv(&parsed, "next", Some("s9")),
+                w(&["-S", "s9", "-p", "next", "--", "--auto"])
+            );
+        }
+    }
+
+    #[test]
+    fn kimi_keeps_option_values_but_drops_approval_flags_after_inline_values() {
+        let env = Env::new();
+        for (option, value) in [
+            ("-m", "--auto"),
+            ("--model", "-c"),
+            ("--output-format", "-y"),
+            ("--skills-dir", "--yolo"),
+            ("--add-dir", "--auto"),
+        ] {
+            let args = w(&[option, value, "-p", "hi"]);
+            let parsed = resume_launch(Harness::Kimi, &args, &env).unwrap();
+            assert_eq!(parsed.first, Some(args));
+            assert_eq!(parsed.base, w(&[option, value]));
+            assert_eq!(
+                turn_argv(&parsed, "next", Some("s9")),
+                w(&[option, value, "-S", "s9", "-p", "next"])
+            );
+        }
+        let args = w(&["--model=m", "--auto", "-p", "hi"]);
+        let parsed = resume_launch(Harness::Kimi, &args, &env).unwrap();
+        assert_eq!(parsed.first, Some(w(&["--model=m", "-p", "hi"])));
+        assert_eq!(parsed.base, w(&["--model=m"]));
+    }
+
+    #[test]
     fn kimi_takes_its_agent_on_the_opening_turn_and_resumes_by_session_alone() {
         let env = Env::new();
         let parsed = resume_launch(
@@ -791,10 +861,7 @@ mod tests {
         for flag in ["-S", "--session", "-r", "--resume"] {
             let given = resume_launch(Harness::Kimi, &w(&[flag, "s9", "--auto"]), &env).unwrap();
             assert_eq!(given.id.as_deref(), Some("s9"));
-            assert_eq!(
-                turn_argv(&given, "go", None),
-                w(&["--auto", "-S", "s9", "-p", "go"])
-            );
+            assert_eq!(turn_argv(&given, "go", None), w(&["-S", "s9", "-p", "go"]));
         }
         for (args, id) in [
             (w(&["-S", "a", "--session", "b"]), "b"),

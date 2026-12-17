@@ -81,6 +81,12 @@ export function kimiWorktree(command: string[]): boolean {
   return resumable(command) === "kimi" && parsedLaunch("kimi", command)?.worktree === true
 }
 
+/** a kimi command with a prompt, without the flags its prompt mode refuses; any other command as given */
+export function kimiPrint(command: string[]): string[] {
+  const found = resumable(command) === "kimi" ? parsedLaunch("kimi", command) : undefined
+  return found?.launch.first ? [...found.prefix, ...found.launch.first] : command
+}
+
 /**
  * a headless agy, grok or kimi command (a prompt flag, no `--` and not a kimi worktree) as its launch reads it,
  * with the words before its arguments
